@@ -1,0 +1,198 @@
+{
+  "name": "The Gatekeeper - Hackathon AI Filter",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "c321f87f-c203-44c7-a917-40ceba1da4f0",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [-19552, 7296]
+    },
+    {
+      "parameters": {
+        "filePath": "hackathon_applicants_500.csv",
+        "options": {}
+      },
+      "id": "5c50481c-0d8a-411b-9c26-db768940109b",
+      "name": "Read Local CSV File",
+      "type": "n8n-nodes-base.readBinaryFile",
+      "typeVersion": 1,
+      "position": [-19360, 7296]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get the CSV text from binary data\nconst csvData = $input.first().binary.data.toString('utf-8');\n\n// Split into lines and parse\nconst lines = csvData.split('\\n');\nconst headers = lines[0].split(',').map(h => h.trim());\n\nconst items = [];\nfor (let i = 1; i < lines.length; i++) {\n  if (lines[i].trim()) {\n    const values = lines[i].split(',');\n    const item = {};\n    headers.forEach((header, index) => {\n      item[header] = values[index] ? values[index].trim() : '';\n    });\n    items.push({ json: item });\n  }\n}\n\nreturn items;"
+      },
+      "id": "26bb93c0-8f10-47cb-bd50-afcc0002c890",
+      "name": "Parse CSV Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-19152, 7296]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-goog-api-key",
+              "value": "={{ $env.GEMINI_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {\n  \"contents\": [{\n    \"parts\": [{\n      \"text\": \"You are a hackathon judge. Analyze this motivation statement and determine quality and spam likelihood.\\n\\nMotivation Statement: \" + $json['Motivation Statement'] + \"\\n\\nOutput ONLY valid JSON with no markdown. Format: {\\\"score\\\": 0-10, \\\"is_spam\\\": true/false}\"\n    }]\n  }]\n} }}",
+        "options": {}
+      },
+      "id": "820bd374-66ca-411f-8d7a-139f42b64b99",
+      "name": "Gemini AI Analysis",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [-18896, 7296]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract AI response from Gemini\nlet aiResult = { score: 5, is_spam: false };\n\ntry {\n  const raw = $input.first().json.candidates[0].content.parts[0].text;\n  const clean = raw.replace(/```json|```/g, '').trim();\n  aiResult = JSON.parse(clean);\n} catch (error) {\n  // Fallback on parse error\n  console.log('Parse error:', error);\n}\n\n// Get original applicant data from earlier in the chain\nconst originalData = $('Parse CSV Data').first().json;\n\n// Determine acceptance based on score > 2 and reasoning quality\nconst isAccepted = aiResult.score > 2 && !aiResult.is_spam;\n\n// Combine original applicant data with AI analysis\nreturn [{\n  json: {\n    'Applicant Name': originalData['Applicant Name'],\n    'Email': originalData['Email'],\n    'GitHub URL': originalData['GitHub URL'],\n    'Motivation Statement': originalData['Motivation Statement'],\n    'Years Exp': originalData['Years Exp'],\n    ai_score: aiResult.score,\n    is_spam: aiResult.is_spam,\n    decision: isAccepted ? 'ACCEPTED' : 'REJECTED'\n  }\n}];"
+      },
+      "id": "fbca9dbf-a0e4-4039-8eb6-38960c8395a6",
+      "name": "Parse AI Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-18672, 7296]
+    },
+    {
+      "parameters": {
+        "operation": "aggregateItems",
+        "aggregate": "aggregateAllItemData",
+        "options": {}
+      },
+      "id": "956f3f73-9f1b-4f58-8ce3-112010190efe",
+      "name": "Aggregate All Results",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [-18432, 7296]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Format data for CSV output\nconst allItems = $input.all();\nconst csvRows = [];\n\n// Add header\ncsvRows.push('Applicant Name,Email,AI Score,Decision');\n\n// Add data rows\nallItems.forEach(item => {\n  const data = item.json;\n  csvRows.push(`${data['Applicant Name']},${data['Email']},${data.ai_score},${data.decision}`);\n});\n\nreturn [{ json: { csvContent: csvRows.join('\\n') } }];"
+      },
+      "id": "ba55a319-3a0c-43c6-a966-e22cb8b6b0dd",
+      "name": "Format CSV Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-18192, 7296]
+    },
+    {
+      "parameters": {
+        "fileName": "applicant_result.csv",
+        "data": "={{ $json.csvContent }}",
+        "options": {}
+      },
+      "id": "f5f5681e-6503-4695-940a-96e163062048",
+      "name": "Write Results to CSV",
+      "type": "n8n-nodes-base.writeBinaryFile",
+      "typeVersion": 1,
+      "position": [-17952, 7296]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Read Local CSV File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Local CSV File": {
+      "main": [
+        [
+          {
+            "node": "Parse CSV Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse CSV Data": {
+      "main": [
+        [
+          {
+            "node": "Gemini AI Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini AI Analysis": {
+      "main": [
+        [
+          {
+            "node": "Parse AI Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse AI Response": {
+      "main": [
+        [
+          {
+            "node": "Aggregate All Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate All Results": {
+      "main": [
+        [
+          {
+            "node": "Format CSV Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format CSV Output": {
+      "main": [
+        [
+          {
+            "node": "Write Results to CSV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "availableInMCP": false
+  },
+  "versionId": "297b751c-2db3-4ea4-94ed-12ab8a487605",
+  "meta": {
+    "templateId": "ready-to-run-ai-workflow",
+    "templateCredsSetupCompleted": true,
+    "instanceId": "9dea49566e747ba34ca1262cb00684714f6f0bfcdf43bf9094074a77fe47609c"
+  },
+  "id": "DwQahs2eoaILSOtn",
+  "tags": []
+}

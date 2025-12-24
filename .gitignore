@@ -1,0 +1,22 @@
+# Environment variables - NEVER commit these!
+.env
+
+# Output files
+applicant_result.csv
+
+# Node modules (if using npm)
+node_modules/
+
+# n8n specific
+*.credentials.json
+
+# OS specific
+.DS_Store
+Thumbs.db
+
+# IDE specific
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
